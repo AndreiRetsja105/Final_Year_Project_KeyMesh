@@ -40,6 +40,10 @@ class DecryptionTicket:
     # integer for time after which a ticket becomes invalid
     expires_at: int 
 
+    # string role of the user (step 3.2): only clinical roles may decrypt.
+    # It has a default so the field order of older code keeps working.
+    role: str = "gp"
+
     def payload(self) -> bytes:
         # convertitng the ticket data into the same byte format, every single time
         # this is essential for creating and verifying the signature
@@ -84,13 +88,14 @@ class TicketIssuer:
         # the ticket will be valid only for a short time
         self._ttl = ttl_seconds
 
-    def issue(self, user_id: str, record_id:str, epoch: int, now: int | None = None) -> SignedTicket:
+    def issue(self, user_id: str, record_id:str, epoch: int, now: int | None = None,
+              role: str = "gp") -> SignedTicket:
 
         # using the current time if no fixed time is specified in the test
         now = int(time.time()) if now is None else now 
 
         # creating a new single-use ticket
-        ticket = DecryptionTicket(secrets.token_hex(16), user_id, record_id, epoch, now, now + self._ttl)
+        ticket = DecryptionTicket(secrets.token_hex(16), user_id, record_id, epoch, now, now + self._ttl, role)
             
         return SignedTicket(ticket, self._key.sign(ticket.payload())) 
 
@@ -129,7 +134,13 @@ class TicketVerifier:
         # each verifier tracks used tickets
         self._replay = replay_cache or ReplayCache()
 
-    def verify(self, signed: SignedTicket, *, record_id: str, current_epoch: int, now: int | None = None) -> DecryptionTicket:
+    @property
+    def public_key(self) -> Ed25519PublicKey:
+        # the same public key also verifies signed epoch notices
+        return self._key
+
+    def verify(self, signed: SignedTicket, *, record_id: str, current_epoch: int, now: int | None = None,
+               allowed_roles: set[str] | None = None) -> DecryptionTicket:
         
         # using the current real-time if the test does not provide it.
         now = int(time.time()) if now is None else now
@@ -152,9 +163,74 @@ class TicketVerifier:
         if t.epoch != current_epoch:
             raise TicketError("wrong_epoch")
         
+        # defence in depth: even a correctly signed ticket is refused
+        # if its role may not decrypt (e.g. admin) - separation of duties
+        if allowed_roles is not None and t.role not in allowed_roles:
+            raise TicketError("role_not_allowed")
+
         # the ticket is for one-time use only; therefore, any attempt to reuse it must be rejected.
         if not self._replay.check_and_add(t.ticket_id, t.expires_at, now):
             raise TicketError("replayed")
 
         # all checks passed
         return t
+
+# ---------------------------------------------------------------------------
+# Signed epoch notices (step 3.2)
+#
+# When the admin rotates the security epoch, the Auth Service signs a short
+# notice "the epoch is now N". crypto_service carries it to the key services,
+# but it cannot fake or change it: every key service checks the signature with
+# the same public key it uses for tickets, and only ever moves the epoch UP.
+# ---------------------------------------------------------------------------
+
+EPOCH_NOTICE_TYPE = "epoch_notice"
+
+
+@dataclass(frozen=True)
+class EpochNotice:
+    epoch: int
+    issued_at: int
+
+    def payload(self) -> bytes:
+        # "type" makes sure a ticket can never be accepted as a notice (and back)
+        return json.dumps({"type": EPOCH_NOTICE_TYPE, **asdict(self)},
+                          sort_keys=True, separators=(",", ":")).encode()
+
+
+@dataclass(frozen=True)
+class SignedEpochNotice:
+    notice: EpochNotice
+    signature: bytes
+
+    def encode(self) -> str:
+        body = base64.urlsafe_b64encode(self.notice.payload()).decode()
+        sig = base64.urlsafe_b64encode(self.signature).decode()
+        return f"{body}.{sig}"
+
+    @classmethod
+    def decode(cls, token: str) -> "SignedEpochNotice":
+        try:
+            body, sig = token.split(".")
+            data = json.loads(base64.urlsafe_b64decode(body))
+            if data.pop("type", None) != EPOCH_NOTICE_TYPE:
+                raise ValueError("not an epoch notice")
+            return cls(EpochNotice(**data), base64.urlsafe_b64decode(sig))
+        except Exception as exc:
+            raise TicketError("malformed") from exc
+
+
+def sign_epoch(private_key: Ed25519PrivateKey, epoch: int, now: int | None = None) -> SignedEpochNotice:
+    """Auth Service: sign 'the current epoch is N'."""
+    now = int(time.time()) if now is None else now
+    notice = EpochNotice(epoch, now)
+    return SignedEpochNotice(notice, private_key.sign(notice.payload()))
+
+
+def verify_epoch(public_key: Ed25519PublicKey, signed: SignedEpochNotice) -> int:
+    """Key Service: return the epoch only if the Auth Service really signed it."""
+    try:
+        public_key.verify(signed.signature, signed.notice.payload())
+    except InvalidSignature as exc:
+        raise TicketError("bad_signature") from exc
+    return signed.notice.epoch

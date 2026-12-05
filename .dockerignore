@@ -1,0 +1,15 @@
+# Never send these to the Docker build (keeps secrets and junk out of images)
+.git
+.venv
+venv
+secrets
+.env
+logs
+reports
+docs
+journal
+**/__pycache__
+**/*.pyc
+**/build
+**/*.egg-info
+.pytest_cache

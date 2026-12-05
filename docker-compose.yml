@@ -13,6 +13,13 @@ x-key-service: &key-service
   image: keymesh/key_service:dev
   networks: [keys]
 
+# Same settings for all 8 key services (each adds its own KEY_SERVICE_INDEX)
+x-key-service-env: &key-service-env
+  SHARE_FILE: /run/secrets/key_share
+  TICKET_PUBLIC_KEY_FILE: /run/secrets/ticket_public_key.pem
+  CURRENT_EPOCH: "1"
+  ALLOWED_ROLES: "gp"           # admin tickets never get a share
+
 services:
   api_gateway:
     <<: *hardening
@@ -24,6 +31,13 @@ services:
     <<: *hardening
     build: {context: ., dockerfile: services/Dockerfile, args: {SERVICE: authentication_service}}
     env_file: .env
+    environment:
+      TICKET_SIGNING_KEY_FILE: /run/secrets/ticket_signing_key.pem
+      CURRENT_EPOCH: "1"
+      TICKET_TTL_SECONDS: "30"
+    volumes:
+      # the PRIVATE ticket key: mounted ONLY into auth_service, read-only
+      - ./secrets/ticket_signing_key.pem:/run/secrets/ticket_signing_key.pem:ro
     networks: [internal, db]
     depends_on: [postgres]
 
@@ -42,74 +56,74 @@ services:
   key-service-1:
     <<: *key-service
     environment:
+      <<: *key-service-env
       KEY_SERVICE_INDEX: "1"
-      SHARE_FILE: /run/secrets/key_share
-      TICKET_PUBLIC_KEY_PEM: ${TICKET_PUBLIC_KEY_PEM:-}
     volumes:
       - ./secrets/shares/share_1.txt:/run/secrets/key_share:ro
+      - ./secrets/ticket_public_key.pem:/run/secrets/ticket_public_key.pem:ro
 
   key-service-2:
     <<: *key-service
     environment:
+      <<: *key-service-env
       KEY_SERVICE_INDEX: "2"
-      SHARE_FILE: /run/secrets/key_share
-      TICKET_PUBLIC_KEY_PEM: ${TICKET_PUBLIC_KEY_PEM:-}
     volumes:
       - ./secrets/shares/share_2.txt:/run/secrets/key_share:ro
+      - ./secrets/ticket_public_key.pem:/run/secrets/ticket_public_key.pem:ro
 
   key-service-3:
     <<: *key-service
     environment:
+      <<: *key-service-env
       KEY_SERVICE_INDEX: "3"
-      SHARE_FILE: /run/secrets/key_share
-      TICKET_PUBLIC_KEY_PEM: ${TICKET_PUBLIC_KEY_PEM:-}
     volumes:
       - ./secrets/shares/share_3.txt:/run/secrets/key_share:ro
+      - ./secrets/ticket_public_key.pem:/run/secrets/ticket_public_key.pem:ro
 
   key-service-4:
     <<: *key-service
     environment:
+      <<: *key-service-env
       KEY_SERVICE_INDEX: "4"
-      SHARE_FILE: /run/secrets/key_share
-      TICKET_PUBLIC_KEY_PEM: ${TICKET_PUBLIC_KEY_PEM:-}
     volumes:
       - ./secrets/shares/share_4.txt:/run/secrets/key_share:ro
+      - ./secrets/ticket_public_key.pem:/run/secrets/ticket_public_key.pem:ro
 
   key-service-5:
     <<: *key-service
     environment:
+      <<: *key-service-env
       KEY_SERVICE_INDEX: "5"
-      SHARE_FILE: /run/secrets/key_share
-      TICKET_PUBLIC_KEY_PEM: ${TICKET_PUBLIC_KEY_PEM:-}
     volumes:
       - ./secrets/shares/share_5.txt:/run/secrets/key_share:ro
+      - ./secrets/ticket_public_key.pem:/run/secrets/ticket_public_key.pem:ro
 
   key-service-6:
     <<: *key-service
     environment:
+      <<: *key-service-env
       KEY_SERVICE_INDEX: "6"
-      SHARE_FILE: /run/secrets/key_share
-      TICKET_PUBLIC_KEY_PEM: ${TICKET_PUBLIC_KEY_PEM:-}
     volumes:
       - ./secrets/shares/share_6.txt:/run/secrets/key_share:ro
+      - ./secrets/ticket_public_key.pem:/run/secrets/ticket_public_key.pem:ro
 
   key-service-7:
     <<: *key-service
     environment:
+      <<: *key-service-env
       KEY_SERVICE_INDEX: "7"
-      SHARE_FILE: /run/secrets/key_share
-      TICKET_PUBLIC_KEY_PEM: ${TICKET_PUBLIC_KEY_PEM:-}
     volumes:
       - ./secrets/shares/share_7.txt:/run/secrets/key_share:ro
+      - ./secrets/ticket_public_key.pem:/run/secrets/ticket_public_key.pem:ro
 
   key-service-8:
     <<: *key-service
     environment:
+      <<: *key-service-env
       KEY_SERVICE_INDEX: "8"
-      SHARE_FILE: /run/secrets/key_share
-      TICKET_PUBLIC_KEY_PEM: ${TICKET_PUBLIC_KEY_PEM:-}
     volumes:
       - ./secrets/shares/share_8.txt:/run/secrets/key_share:ro
+      - ./secrets/ticket_public_key.pem:/run/secrets/ticket_public_key.pem:ro
 
   postgres:
     image: postgres:16-alpine

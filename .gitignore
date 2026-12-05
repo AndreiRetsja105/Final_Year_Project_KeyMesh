@@ -20,3 +20,14 @@ pgdata/
 .idea/
 .DS_Store
 
+
+logs/
+reports/
+reports/
+
+logs/
+reports/
+
+# never publish key material
+*.pem
+share_*.txt

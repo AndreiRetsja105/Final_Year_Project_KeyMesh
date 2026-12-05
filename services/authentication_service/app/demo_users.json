@@ -1,0 +1,6 @@
+{
+  "_comment": "SYNTHETIC demo users only - no real people. Real login + MFA comes in WP3.",
+  "gp-1": {"name": "Dr Demo One", "role": "gp", "patients": ["rec-1", "rec-2", "rec-3"]},
+  "gp-2": {"name": "Dr Demo Two", "role": "gp", "patients": ["rec-4", "rec-5"]},
+  "admin-1": {"name": "Admin Demo", "role": "admin", "patients": []}
+}
