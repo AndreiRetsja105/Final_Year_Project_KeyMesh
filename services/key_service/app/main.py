@@ -13,7 +13,7 @@ from cryptography.hazmat.primitives.serialization import load_pem_public_key
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
-from keymesh_common.audit import audit
+from keymesh_common.audit import audit, recent_events
 from keymesh_common.crypto import KeyShare
 from keymesh_common.tickets import (SignedEpochNotice, SignedTicket, TicketError,
                                     TicketVerifier, verify_epoch)
@@ -102,6 +102,11 @@ def create_app(share: KeyShare | None, verifier: TicketVerifier | None,
                   old=state["epoch"], new=new_epoch)
             state["epoch"] = new_epoch
         return {"index": index, "epoch": state["epoch"], "updated": updated}
+
+    @app.get("/audit")
+    def audit_events(limit: int = 100) -> list[dict]:
+        # Recent security events of THIS key service (for the admin dashboard)
+        return [{**e, "source": f"key-service-{index}"} for e in recent_events(limit)]
 
     return app
 

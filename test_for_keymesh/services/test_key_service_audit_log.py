@@ -1,5 +1,5 @@
-"""Audit log of the key service: every decision is logged as one JSON line,
-and the log never contains the share, the key or the ticket itself."""
+""" key service audit log: each decision is recorded as a single line in JSON format, 
+with the log never containing any key share, the key itself, or a ticket"""
 import importlib.util
 import json
 import logging
@@ -18,7 +18,7 @@ KEY_SERVICE_FILE = Path(__file__).resolve().parents[2] / "services" / "key_servi
 
 @pytest.fixture
 def svc(tmp_path, monkeypatch):
-    """One provisioned key service (index 1) + the issuer that signs its tickets."""
+    """ one provisioned key service (index 1) + the issuer that signs its tickets"""
     share = ShamirKeySplitter(5, 8).split(AesGcmCipher.generate_key())[0]
     (tmp_path / "share_1.txt").write_text(share.to_hex())
     signing_key = Ed25519PrivateKey.generate()
@@ -37,7 +37,7 @@ def svc(tmp_path, monkeypatch):
 
 
 def audit_events(caplog):
-    """All audit lines written during the test, parsed from JSON."""
+    """all audit lines written during the test, parsed from JSON."""
     return [(r.levelname, json.loads(r.getMessage()))
             for r in caplog.records if r.name == "keymesh.audit"]
 

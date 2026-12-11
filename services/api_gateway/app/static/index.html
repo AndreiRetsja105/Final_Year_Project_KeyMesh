@@ -1,0 +1,153 @@
+<!doctype html>
+<!--
+  KeyMesh demo console (step 3.4)
+  Served by api_gateway at http://localhost:8443/
+  - Structure only: styles are in /static/css/style.css,
+    behaviour is in /static/js/app.js (no inline CSS or JavaScript).
+  - Left: what a GP sees. Right: what the admin sees.
+    In production each role signs in (password + TOTP, WP3) and sees only its own view;
+    for the demo both are side by side to show cause and effect.
+  - All data is SYNTHETIC.
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>KeyMesh Demo </title>
+  <link rel="stylesheet" href="/static/css/style.css">
+  <!-- defer: the script runs after the page structure below is ready -->
+  <script src="/static/js/app.js" defer></script>
+</head>
+<body>
+
+<!-- ==============Top bar ======================= -->
+<header>
+  <div class="brand">
+    <!-- KeyMesh logo: four connected nodes = distributed key services -->
+    <svg class="logo" viewBox="0 0 32 32" aria-hidden="true">
+      <rect x="1" y="1" width="30" height="30" rx="8"/>
+      <g>
+        <circle cx="10" cy="10" r="2.5"/><circle cx="22" cy="10" r="2.5"/>
+        <circle cx="10" cy="22" r="2.5"/><circle cx="22" cy="22" r="2.5"/>
+        <path d="M12.5 10h7M10 12.5v7M22 12.5v7M12.5 22h7"/>
+      </g>
+    </svg>
+    KeyMesh
+  </div>
+  <span ><class="tag">Demo console</span>
+  <!-- Updated by app.js every 2 seconds -->
+  <span class="live"><i></i><span id="live">connecting…</span></span>
+</header>
+
+<main>
+  <!-- ======================= GP View =======================
+       the GP never sees keys, shares, key services or tickets. -->
+  <section class="panel" aria-labelledby="gp-title">
+    <div class="panel-head">
+      <h2 id="gp-title">GP view</h2>
+      <span class="role gp">CLINICIAN</span>
+      <!-- prototype login: choose which synthetic GP is signed in -->
+      <select id="gp-user" aria-label="Signed-in GP"></select>
+    </div>
+
+    <div class="row-head">
+      <h3>Patients</h3>
+      <button class="ghost" id="btn-new" aria-expanded="false" aria-controls="register-form">+ Register new patient</button>
+    </div>
+
+    <!-- new patient form (hidden until "register new patient").
+         fields: HSE IHI core identity and HIQA patient summary sections.
+         one entry per line in the summary boxes. All data must be invented. -->
+    <form class="register" id="register-form" hidden novalidate>
+      <div class="form-title">New patient <span class="sub">· synthetic data only</span></div>
+      <div class="grid">
+        <label>First name<input name="first_name" required maxlength="50" autocomplete="off"></label>
+        <label>Last name<input name="last_name" required minlength="2" maxlength="50" autocomplete="off"></label>
+        <label>Date of birth<input name="dob" type="date" required></label>
+        <label>Sex
+          <select name="sex" required>
+            <option value="F">Female</option><option value="M">Male</option><option value="X">Other / not stated</option>
+          </select>
+        </label>
+        <label class="wide">Address<input name="address" maxlength="120" autocomplete="off"></label>
+        <label>Allergies<textarea name="allergies" rows="2" placeholder="one per line"></textarea></label>
+        <label>Conditions<textarea name="conditions" rows="2" placeholder="one per line"></textarea></label>
+        <label>Medications<textarea name="medications" rows="2" placeholder="one per line"></textarea></label>
+        <label>Vaccinations<textarea name="vaccinations" rows="2" placeholder="one per line"></textarea></label>
+        <label class="wide">Procedures<textarea name="procedures" rows="2" placeholder="one per line"></textarea></label>
+      </div>
+      <div class="form-error" id="form-error" role="alert"></div>
+      <div class="form-actions">
+        <button type="button" class="ghost" id="btn-fill">Fill example</button>
+        <button type="button" id="btn-cancel">Cancel</button>
+        <button type="submit" class="primary" id="btn-register">Register patient</button>
+      </div>
+    </form>
+
+    <!-- filled by app.js: masked hint and "Open record" button per patient -->
+    <div class="patients" id="patients"></div>
+
+    <h3>Record</h3>
+    <!-- shows the record, "no access" or "temporarily unavailable" -->
+    <div class="result empty" id="result" aria-live="polite">Choose a patient and press “Open record”.</div>
+  </section>
+
+  <!-- =======================Admin View =======================
+       monitoring only: the admin can never open a patient record. -->
+  <section class="panel" aria-labelledby="admin-title">
+    <div class="panel-head">
+      <h2 id="admin-title">Admin view</h2>
+      <span class="role admin"></span>
+    </div>
+
+    <!-- ready / margin / epoch / status (filled by app.js) -->
+    <div class="stats" id="stats"></div>
+
+    <h3>Key services</h3>
+    <!-- one tile per key service: online or offline, current epoch -->
+    <div class="tiles" id="tiles"></div>
+
+    <h3>Actions</h3>
+    <div class="actions">
+      <button class="warn" id="btn-rotate">Rotate epoch</button>
+      <!-- the next two run real attacks against the real services -->
+      <button class="danger" id="btn-replay">Simulate replay attack</button>
+      <button class="danger" id="btn-forged">Simulate forged ticket</button>
+      <button id="btn-admin-open">Admin tries to open a record</button>
+    </div>
+    <!-- result of the last action -->
+    <div class="msg" id="admin-msg" role="status"></div>
+
+    <h3>Audit log <span class="sub">· newest first · updates every 2 s</span></h3>
+    <div class="log-wrap">
+      <table>
+        <thead>
+          <tr><th>Time</th><th>Level</th><th>Source</th><th>Event</th><th>User</th><th>Record</th><th>Details</th></tr>
+        </thead>
+        <!-- filled by app.js from /api/admin/audit -->
+        <tbody id="log"></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+
+<!-- ======================= behind the scenes=======================
+     real users never see this. It shows, step by step, how the last action
+     travelled through KeyMesh. No patient data, keys, shares or tickets -->
+<section class="panel trace" aria-labelledby="trace-title">
+  <div class="panel-head">
+    <h2 id="trace-title">Behind the scenes</h2>
+    <span class="role demo">DEMO </span>
+    <span class="trace-meta" id="trace-meta"></span>
+  </div>
+  <ol class="steps" id="trace-steps">
+    <li class="step-empty">Open a record or register a patient to see every step from start to end.</li>
+  </ol>
+</section>
+
+<!-- ======================= footer ======================= -->
+<footer>
+</footer>
+
+</body>
+</html>

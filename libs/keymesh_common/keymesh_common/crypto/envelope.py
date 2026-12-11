@@ -3,6 +3,7 @@ encryption key (DEK) is created, which is then encrypted using
 a key encryption key (KEK) that exists solely in the form of 
 shares based on Shamir’s scheme """
 
+import base64
 from dataclasses import dataclass
 
 from .aead import AesGcmCipher
@@ -27,6 +28,20 @@ class EncryptedRecord:
     
     # DEK encrypted with the master key
     wrapped_dek: bytes
+
+    # Bytes cannot travel in JSON, so every byte field is base64 text
+    _BYTES = ("data_nonce", "ciphertext", "dek_nonce", "wrapped_dek")
+
+    def to_dict(self) -> dict:
+        out = {"record_id": self.record_id, "key_version": self.key_version}
+        for name in self._BYTES:
+            out[name] = base64.b64encode(getattr(self, name)).decode()
+        return out
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "EncryptedRecord":
+        raw = {name: base64.b64decode(data[name]) for name in cls._BYTES}
+        return cls(data["record_id"], int(data["key_version"]), **raw)
 
 
 class EnvelopeEncryptor:

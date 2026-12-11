@@ -1,6 +1,6 @@
 """Authentication Service (step 3.2).
 
-Decides WHO may decrypt WHICH record, and if allowed signs a short-lived,
+decides WHO may decrypt WHICH record, and if allowed signs a short-lived,
 single-use decryption ticket with the private Ed25519 key. It is the only
 service that holds the private ticket key.
 
@@ -21,7 +21,7 @@ from cryptography.hazmat.primitives.serialization import (Encoding, PublicFormat
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
-from keymesh_common.audit import audit
+from keymesh_common.audit import audit, recent_events
 from keymesh_common.tickets import TicketIssuer, sign_epoch
 
 SERVICE_NAME = "authentication_service"
@@ -54,29 +54,69 @@ def create_app(signing_key: Ed25519PrivateKey | None, users: dict,
                 "signing_key_loaded": signing_key is not None,
                 "epoch": state["epoch"], "users": len(users), "status": "ok"}
 
+    @app.get("/users")
+    def list_users() -> list[dict]:
+        # synthetic demo users for the login picker (no secrets, no patient lists)
+        return [{"user_id": uid, "name": u["name"], "role": u["role"]} for uid, u in users.items()]
+
+    @app.get("/audit")
+    def audit_events(limit: int = 100) -> list[dict]:
+        return [{**e, "source": "auth_service"} for e in recent_events(limit)]
+
     @app.post("/tickets")
     def issue_ticket(req: TicketRequest) -> dict:
         require_key()
         user = users.get(req.user_id)
-        # 1. Is this a known user?
+        # 1. is this a known user?
         if user is None:
             audit(logging.WARNING, "ticket_refused", reason="unknown_user",
                   user_id=req.user_id, record_id=req.record_id)
             raise HTTPException(401, "unknown user")
-        # 2. Separation of duties: only clinical roles may decrypt
+        # 2. separation of duties: only clinical roles may decrypt
         if user["role"] not in CLINICAL_ROLES:
             audit(logging.WARNING, "ticket_refused", reason="role_cannot_decrypt",
                   user_id=req.user_id, role=user["role"], record_id=req.record_id)
             raise HTTPException(403, f"role '{user['role']}' cannot open patient records")
-        # 3. Access rule: does this GP treat this patient?
+        # 3. access rule: does this GP treat this patient?
         if req.record_id not in user.get("patients", []):
             audit(logging.WARNING, "ticket_refused", reason="not_treating",
                   user_id=req.user_id, role=user["role"], record_id=req.record_id)
             raise HTTPException(403, "you do not have access to this record")
-        # 4. Everything is fine: sign a ticket for exactly this user, record and epoch
+        # 4. everything is fine: sign a ticket for exactly this user, record and epoch
         signed = issuer.issue(req.user_id, req.record_id, state["epoch"], role=user["role"])
-        audit(logging.INFO, "ticket_issued", user_id=req.user_id, role=user["role"],
+        audit(logging.INFO, "ticket_issued", purpose="open", user_id=req.user_id, role=user["role"],
               record_id=req.record_id, epoch=state["epoch"],
+              ticket_id=signed.ticket.ticket_id[:8])
+        return {"ticket": signed.encode(), "epoch": state["epoch"],
+                "expires_at": signed.ticket.expires_at}
+
+    @app.post("/tickets/register")
+    def register_ticket(req: TicketRequest) -> dict:
+        """ticket to SEAL a new patient record (step 3.5).
+        only a GP may register; the GP who registers becomes the treating GP
+        a record id that already belongs to anyone is refused, so this can
+        never be used to get a ticket for somebody else's patient."""
+        require_key()
+        user = users.get(req.user_id)
+        if user is None:
+            audit(logging.WARNING, "ticket_refused", reason="unknown_user", purpose="register",
+                  user_id=req.user_id, record_id=req.record_id)
+            raise HTTPException(401, "unknown user")
+        if user["role"] not in CLINICAL_ROLES:
+            audit(logging.WARNING, "ticket_refused", reason="role_cannot_register", purpose="register",
+                  user_id=req.user_id, role=user["role"], record_id=req.record_id)
+            raise HTTPException(403, f"role '{user['role']}' cannot register patients")
+        with lock:
+            taken = any(req.record_id in u.get("patients", []) for u in users.values())
+            if not taken:
+                user.setdefault("patients", []).append(req.record_id)
+        if taken:
+            audit(logging.WARNING, "ticket_refused", reason="record_already_assigned", purpose="register",
+                  user_id=req.user_id, role=user["role"], record_id=req.record_id)
+            raise HTTPException(409, "record id already in use")
+        signed = issuer.issue(req.user_id, req.record_id, state["epoch"], role=user["role"])
+        audit(logging.INFO, "ticket_issued", purpose="register", user_id=req.user_id,
+              role=user["role"], record_id=req.record_id, epoch=state["epoch"],
               ticket_id=signed.ticket.ticket_id[:8])
         return {"ticket": signed.encode(), "epoch": state["epoch"],
                 "expires_at": signed.ticket.expires_at}
@@ -89,8 +129,8 @@ def create_app(signing_key: Ed25519PrivateKey | None, users: dict,
 
     @app.get("/epoch")
     def current_epoch() -> dict:
-        # The signed notice lets crypto_service tell the key services the
-        # current epoch (e.g. after a key service restarts).
+        # the signed notice lets crypto_service tell the key services the
+        # current epoch -after a key service restarts.
         require_key()
         return {"epoch": state["epoch"], "notice": sign_epoch(signing_key, state["epoch"]).encode()}
 

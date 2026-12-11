@@ -31,3 +31,5 @@ reports/
 # never publish key material
 *.pem
 share_*.txt
+
+build/

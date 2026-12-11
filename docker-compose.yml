@@ -25,6 +25,11 @@ services:
     <<: *hardening
     build: {context: ., dockerfile: services/Dockerfile, args: {SERVICE: api_gateway}}
     ports: ["8443:8000"]          # the ONLY published port (TLS added in WP5)
+    environment:
+      AUTH_URL: http://auth_service:8000
+      DATA_URL: http://data_service:8000
+      CRYPTO_URL: http://crypto_service:8000
+      DEMO_MODE: "1"              # attack buttons for the demo; set "0" outside the demo
     networks: [public, internal]
 
   auth_service:
@@ -45,12 +50,24 @@ services:
     <<: *hardening
     build: {context: ., dockerfile: services/Dockerfile, args: {SERVICE: data_service}}
     env_file: .env
+    environment:
+      DEMO_RECORDS_FILE: /run/secrets/demo_records.json
+    volumes:
+      # ENCRYPTED synthetic records only (step 4: PostgreSQL)
+      - ./secrets/demo_records.json:/run/secrets/demo_records.json:ro
     networks: [internal, db]
     depends_on: [postgres]
 
   crypto_service:
     <<: *hardening
     build: {context: ., dockerfile: services/Dockerfile, args: {SERVICE: crypto_service}}
+    environment:
+      AUTH_URL: http://auth_service:8000     # only to fetch the signed epoch notice
+      KEY_CHECK_FILE: /run/secrets/key_check.json
+      KEY_SERVICE_URLS: "http://key-service-1:8000,http://key-service-2:8000,http://key-service-3:8000,http://key-service-4:8000,http://key-service-5:8000,http://key-service-6:8000,http://key-service-7:8000,http://key-service-8:8000"
+    volumes:
+      # tiny known record: proves a rebuilt key is right before sealing new records
+      - ./secrets/key_check.json:/run/secrets/key_check.json:ro
     networks: [internal, keys]    # only service that can reach the key services
 
   key-service-1:
